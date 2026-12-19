@@ -343,6 +343,44 @@ def test_a_step_cannot_change_what_it_read(adata):
     assert (adata.X != before).nnz == 0
 
 
+def test_a_step_cannot_change_an_obs_column_it_read(adata):
+    @step("tests:shift_in_place", reads={"adata": [("obs", "dose")]})
+    def shift_in_place(adata: ad.AnnData):
+        obs: Any = adata.obs
+        obs.loc[adata.obs_names[0], "dose"] = -1.0
+
+    adata.obs["dose"] = np.arange(adata.n_obs, dtype=float)
+    with pytest.raises(ValueError, match="replaced"):
+        shift_in_place(adata)
+    assert adata.obs["dose"].iloc[0] == 0.0
+
+
+def test_a_step_gets_the_obs_columns_it_reads_shared_not_copied(adata):
+    adata.obs["dose"] = np.arange(adata.n_obs, dtype=float)
+    given = HANDLER.select(adata, [("obs", "dose")])
+    assert np.shares_memory(given.obs["dose"].to_numpy(), adata.obs["dose"].to_numpy())
+
+
+def test_a_step_cannot_write_into_an_array_in_uns_it_read(adata):
+    @step("tests:zero_in_place", reads={"adata": [("uns", "fit")]})
+    def zero_in_place(adata: ad.AnnData):
+        adata.uns["fit"]["mean"][:] = 0
+
+    adata.uns["fit"] = {"mean": np.ones(3), "note": ["a"]}
+    with pytest.raises(ValueError, match="read-only"):
+        zero_in_place(adata)
+    assert (adata.uns["fit"]["mean"] == 1).all()
+
+
+def test_a_step_gets_what_is_in_uns_shared_not_copied(adata):
+    frames = [pd.DataFrame({"x": np.arange(3.0)}), pd.DataFrame({"y": np.arange(3.0)})]
+    adata.uns["frames"], adata.uns["fit"] = frames, {"mean": np.ones(3)}
+    given = HANDLER.select(adata, [("uns", "frames"), ("uns", "fit")])
+    assert given.uns["frames"] is not frames  # the step's own list
+    assert np.shares_memory(given.uns["frames"][0]["x"].to_numpy(), frames[0]["x"].to_numpy())
+    assert np.shares_memory(given.uns["fit"]["mean"], adata.uns["fit"]["mean"])
+
+
 def test_concat_takes_a_dict_of_anndata(make):
     joined = concat({"a": make()[:30].copy(), "b": make()[30:50].copy()}, label="donor", index_unique="-")
     assert joined.obs["donor"].value_counts().to_dict() == {"a": 30, "b": 20}

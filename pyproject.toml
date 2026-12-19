@@ -27,7 +27,7 @@ dependencies = [
   "fast-array-utils>=1.5.1",
   "h5py",
   "numpy",
-  "pandas",
+  "pandas>=3",               # copy-on-write: a step gets frames shared, not copied
   "pint",
   "pyyaml",
   "scipy",

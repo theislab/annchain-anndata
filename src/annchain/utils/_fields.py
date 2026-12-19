@@ -116,7 +116,12 @@ def mask(adata: ad.AnnData, field: AdRef) -> np.ndarray:
 
 
 def _read_only(value: Any) -> Any:
-    """``value`` shared, not copied, but read-only where it is an array; anything else is a copy."""
+    """``value`` shared, not copied: an array read-only, a frame by copy-on-write, a dict or list rebuilt around it.
+
+    Under pandas' copy-on-write a step's change to a shared frame copies what it changes and stays its own. A dict or
+    list is a new one holding its contents shared the same way, so adding to it or replacing an entry stays the
+    step's own too.
+    """
     if isinstance(value, np.ndarray):
         value = value.view()
         value.flags.writeable = False
@@ -124,8 +129,12 @@ def _read_only(value: Any) -> Any:
         shared = copy.copy(value)  # the same arrays, index dtypes included, and the same cached flags
         shared.data, shared.indices, shared.indptr = (_read_only(a) for a in (value.data, value.indices, value.indptr))
         value = shared
-    elif isinstance(value, pd.DataFrame | pd.Series | dict | list):  # a change in place is lost rather than refused
-        value = copy.deepcopy(value)
+    elif isinstance(value, pd.DataFrame | pd.Series):
+        value = value.copy(deep=False)
+    elif isinstance(value, dict):
+        value = {k: _read_only(v) for k, v in value.items()}
+    elif isinstance(value, list):
+        value = [_read_only(v) for v in value]
     return value
 
 
@@ -159,8 +168,8 @@ class AnnDataFieldHandler:
         wanted = lambda f: fields is None or field_is_under_any(f, fields)
         fields = None if fields is None else list(fields)
 
-        def frame(df: str) -> pd.DataFrame:  # columns at once: one by one fragments a wide frame
-            return getattr(adata, df)[[c for c in getattr(adata, df).columns if wanted((df, c))]].copy()
+        def frame(df: str) -> pd.DataFrame:  # columns at once: one by one fragments a wide frame; shared, as above
+            return getattr(adata, df)[[c for c in getattr(adata, df).columns if wanted((df, c))]]
 
         out = ad.AnnData(obs=frame("obs"), var=frame("var"))
         for f, value in self.fields(adata).items():
